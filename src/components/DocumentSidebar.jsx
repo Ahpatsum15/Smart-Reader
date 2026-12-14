@@ -7,15 +7,20 @@ import {
   Trash2,
   ScanText,
   AlertTriangle,
-  Sigma,
-  Brain
+  Brain,
+  FolderOpen,
+  Files
 } from 'lucide-react';
-import MathPanel from './MathPanel.jsx';
 import MemoryPanel from './MemoryPanel.jsx';
 
 export default function DocumentSidebar({
   activeTab,
   onTabChange,
+  openDocs,
+  activeFilePath,
+  onSelectDoc,
+  onRemoveDoc,
+  onOpenFolderDialog,
   analysis,
   isAnalyzing,
   annotations,
@@ -29,9 +34,6 @@ export default function DocumentSidebar({
   onRunPageOcr,
   currentPage,
   ocrLoading,
-  mathData,
-  isMathLoading,
-  onAskAboutEquation,
   memory,
   totalPages,
   onToggleMemory,
@@ -47,17 +49,32 @@ export default function DocumentSidebar({
     onRunSearch(query);
   };
 
-  const sections = analysis?.sections || [];
+  // Clean TOC: prefer embedded TOC; otherwise clean detected sections
+  const rawSections = analysis?.sections || [];
+  const sections = rawSections.filter((s) => s.title && s.title.trim().length >= 3);
+  const activeSectionIdx = sections.reduce(
+    (best, sec, idx) => (sec.page <= currentPage ? idx : best),
+    -1
+  );
+
   const meta = analysis?.metadata || {};
   const references = analysis?.references || [];
 
   return (
     <aside className="left-sidebar">
-      <div className="sidebar-tabs">
+      <div className="sidebar-tabs" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
+        <button
+          className={`sidebar-tab ${activeTab === 'files' ? 'active' : ''}`}
+          onClick={() => onTabChange('files')}
+          title="Open Documents & Folders"
+        >
+          <Files size={14} />
+          <span>Files ({openDocs.length})</span>
+        </button>
         <button
           className={`sidebar-tab ${activeTab === 'toc' ? 'active' : ''}`}
           onClick={() => onTabChange('toc')}
-          title="Table of Contents & Sections"
+          title="Table of Contents"
         >
           <ListTree size={14} />
           <span>TOC</span>
@@ -84,15 +101,7 @@ export default function DocumentSidebar({
           title="Highlights & Notes"
         >
           <Highlighter size={14} />
-          <span>Notes ({annotations.length})</span>
-        </button>
-        <button
-          className={`sidebar-tab ${activeTab === 'math' ? 'active' : ''}`}
-          onClick={() => onTabChange('math')}
-          title="Mathematical Equations & SymPy Verifier"
-        >
-          <Sigma size={14} />
-          <span>Math</span>
+          <span>Notes</span>
         </button>
         <button
           className={`sidebar-tab ${activeTab === 'memory' ? 'active' : ''}`}
@@ -105,16 +114,60 @@ export default function DocumentSidebar({
       </div>
 
       <div className="sidebar-body">
+        {activeTab === 'files' && (
+          <div className="sidebar-section">
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={onOpenFolderDialog}
+            >
+              <FolderOpen size={14} />
+              <span>Open PDF Folder</span>
+            </button>
+
+            {openDocs.length === 0 ? (
+              <div className="sidebar-muted">
+                No documents open yet. Open multiple PDFs or an entire folder to switch between papers here.
+              </div>
+            ) : (
+              openDocs.map((doc) => {
+                const isActive = doc.filePath === activeFilePath;
+                return (
+                  <div
+                    key={doc.filePath}
+                    className={`doc-list-item ${isActive ? 'active' : ''}`}
+                    onClick={() => onSelectDoc(doc)}
+                    title={doc.filePath}
+                  >
+                    <span className="doc-list-name">{doc.title || doc.fileName}</span>
+                    <button
+                      className="btn btn-icon"
+                      style={{ width: 20, height: 20, flexShrink: 0 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveDoc(doc.filePath);
+                      }}
+                      title="Close document"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
         {activeTab === 'toc' && (
           <div className="sidebar-section">
-            {isAnalyzing && <div className="sidebar-muted">Analyzing paper structure...</div>}
+            {isAnalyzing && <div className="sidebar-muted">Extracting table of contents...</div>}
             {!isAnalyzing && sections.length === 0 && (
-              <div className="sidebar-muted">No table of contents or sections detected.</div>
+              <div className="sidebar-muted">No table of contents or section headings found in this PDF.</div>
             )}
             {sections.map((sec, i) => (
               <button
                 key={`${sec.title}-${sec.page}-${i}`}
-                className={`toc-item level-${Math.min(3, sec.level || 1)}`}
+                className={`toc-item level-${Math.min(3, sec.level || 1)} ${i === activeSectionIdx ? 'active' : ''}`}
                 onClick={() => onJumpToPage(sec.page)}
                 title={sec.title}
               >
@@ -260,7 +313,7 @@ export default function DocumentSidebar({
             {annotations.length === 0 && (
               <div className="sidebar-muted">
                 No highlights or notes yet. Select text or snip an area and choose{' '}
-                <strong>Highlight & Note</strong> (or ask AI).
+                <strong>Highlight &amp; Note</strong> (or ask AI).
               </div>
             )}
 
@@ -339,15 +392,6 @@ export default function DocumentSidebar({
               </div>
             ))}
           </div>
-        )}
-
-        {activeTab === 'math' && (
-          <MathPanel
-            mathData={mathData}
-            isLoading={isMathLoading}
-            onJumpToPage={onJumpToPage}
-            onAskAboutEquation={onAskAboutEquation}
-          />
         )}
 
         {activeTab === 'memory' && (

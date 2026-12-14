@@ -12,17 +12,31 @@ import {
   ZoomIn,
   ZoomOut,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  NotebookPen,
+  Library,
+  Database,
+  FolderTree
+  , Layers, GraduationCap
 } from 'lucide-react';
 import PdfViewer from './components/PdfViewer.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import DocumentSidebar from './components/DocumentSidebar.jsx';
 import FloatingAskBox from './components/FloatingAskBox.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
+import NotebookModal from './components/NotebookModal.jsx';
+import ObsidianModal from './components/ObsidianModal.jsx';
+import ZoteroModal from './components/ZoteroModal.jsx';
+import KnowledgeBaseModal from './components/KnowledgeBaseModal.jsx';
+import StudyModal from './components/StudyModal.jsx';
+import PrerequisitesModal from './components/PrerequisitesModal.jsx';
 import { getProviderMeta } from './utils/providers.js';
 import modesData from '../shared/explanationModes.json';
 
+const logFailure = (area, error) => console.warn(`[Smart Reader] ${area} failed (${error?.name || 'Error'})`);
+
 export default function App() {
+  const [openDocs, setOpenDocs] = useState([]);
   const [filePath, setFilePath] = useState(null);
   const [pdfBytes, setPdfBytes] = useState(null);
   const [fileName, setFileName] = useState('');
@@ -34,8 +48,6 @@ export default function App() {
 
   const [analysis, setAnalysis] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [mathData, setMathData] = useState(null);
-  const [isMathLoading, setIsMathLoading] = useState(false);
   const [memory, setMemory] = useState(null);
   const [showResumeBanner, setShowResumeBanner] = useState(false);
   const [ragStatus, setRagStatus] = useState({ state: 'idle', chunkCount: 0 });
@@ -47,11 +59,20 @@ export default function App() {
   const [showLeftSidebar, setShowLeftSidebar] = useState(true);
   const [leftTab, setLeftTab] = useState('toc');
 
+  const [showNotebook, setShowNotebook] = useState(false);
+  const [obsidianPayload, setObsidianPayload] = useState(null);
+  const [showZotero, setShowZotero] = useState(false);
+  const [showKB, setShowKB] = useState(false);
+  const [showStudy, setShowStudy] = useState(false);
+  const [showPrerequisites, setShowPrerequisites] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+
   const [activeSelection, setActiveSelection] = useState(null);
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [explanationMode, setExplanationMode] = useState('general');
   const [explanationDepth, setExplanationDepth] = useState('balanced');
+  const [socraticState, setSocraticState] = useState({ difficulty: 'standard', hintLevel: 0 });
 
   const [showChat, setShowChat] = useState(true);
   const [chatWidth, setChatWidth] = useState(400);
@@ -69,10 +90,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    window.smartReader?.getConfig().then(setConfig).catch(console.error);
+    window.smartReader?.getConfig().then(setConfig).catch((err) => logFailure('Settings load', err));
+  }, []);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 2800);
+  }, []);
+
+  const addDocsToLibrary = useCallback((docs) => {
+    setOpenDocs((prev) => {
+      const existing = new Set(prev.map((d) => d.filePath));
+      const added = docs.filter((d) => d.filePath && !existing.has(d.filePath));
+      return [...prev, ...added];
+    });
   }, []);
 
   const loadDocumentByPath = useCallback(async (targetPath, knownName) => {
+    addDocsToLibrary([{ filePath: targetPath, fileName: knownName || targetPath.split('/').pop() }]);
     setFilePath(targetPath);
     setPdfBytes(null);
     setFileName(knownName || targetPath.split('/').pop());
@@ -83,34 +118,39 @@ export default function App() {
     setSearchResults([]);
     setAnalysis(null);
 
-    // Load saved annotations & run async structural analysis in parallel
     window.smartReader?.loadAnnotations(targetPath).then((anns) => {
       setAnnotations(Array.isArray(anns) ? anns : []);
     }).catch(() => setAnnotations([]));
 
     setIsAnalyzing(true);
     window.smartReader?.analyzePdf(targetPath)
-      .then((res) => setAnalysis(res))
-      .catch((err) => console.error('Analysis error:', err))
+      .then((res) => {
+        setAnalysis(res);
+        if (res?.metadata?.title) {
+          setOpenDocs((prev) =>
+            prev.map((d) => (d.filePath === targetPath ? { ...d, title: res.metadata.title } : d))
+          );
+        }
+      })
+      .catch((err) => logFailure('PDF analysis', err))
       .finally(() => setIsAnalyzing(false));
-
-    setIsMathLoading(true);
-    window.smartReader?.extractMath(targetPath)
-      .then((res) => setMathData(res))
-      .catch((err) => console.error('Math extraction error:', err))
-      .finally(() => setIsMathLoading(false));
 
     window.smartReader?.loadMemory(targetPath)
       .then((mem) => {
         if (mem && mem.memoryEnabled !== false) {
           setMemory(mem);
+          setSocraticState(mem.socraticSession || { difficulty: 'standard', hintLevel: 0, correctStreak: 0, responses: 0 });
           if (Array.isArray(mem.conversations) && mem.conversations.length > 0) {
             setMessages(mem.conversations);
+          }
+          if (mem.socraticSession) {
+            setSocraticState(mem.socraticSession);
           }
           if ((mem.lastPage || 1) > 1 || (mem.conversations || []).length > 0) {
             setShowResumeBanner(true);
           }
         } else {
+          setSocraticState({ difficulty: 'standard', hintLevel: 0, correctStreak: 0, responses: 0 });
           setMemory(
             mem || {
               memoryEnabled: true,
@@ -130,9 +170,9 @@ export default function App() {
 
     setRagStatus({ state: 'indexing', chunkCount: 0 });
     window.smartReader?.indexPaperRag(targetPath)
-      .then((res) => setRagStatus({ state: 'ready', chunkCount: res.chunkCount || 0 }))
+      .then((res) => setRagStatus({ state: res.disabled ? 'disabled' : 'ready', chunkCount: res.chunkCount || 0 }))
       .catch((err) => {
-        console.error('RAG indexing error:', err);
+        logFailure('Paper indexing', err);
         setRagStatus({ state: 'error', chunkCount: 0 });
       });
   }, []);
@@ -143,7 +183,7 @@ export default function App() {
         const info = await window.smartReader.statPdfFile(p);
         loadDocumentByPath(info.filePath, info.fileName);
       } catch (err) {
-        console.error(err);
+        logFailure('PDF open', err);
       }
     });
     return () => unsub && unsub();
@@ -151,12 +191,15 @@ export default function App() {
 
   const persistAnnotations = useCallback(
     (next) => {
-      setAnnotations(next);
+      const safeNext = config?.privacy?.autoDeleteScreenshots !== false
+        ? (next || []).map(({ imageBase64, ...annotation }) => annotation)
+        : next;
+      setAnnotations(safeNext);
       if (filePath) {
-        window.smartReader?.saveAnnotations({ filePath, annotations: next }).catch(console.error);
+        window.smartReader?.saveAnnotations({ filePath, annotations: safeNext }).catch((err) => logFailure('Annotation save', err));
       }
     },
-    [filePath]
+    [filePath, config]
   );
 
   const persistMemory = useCallback(
@@ -164,9 +207,9 @@ export default function App() {
       setMemory((prev) => {
         const next = { ...(prev || {}), ...patchOrNext, updatedAt: new Date().toISOString() };
         if (filePath && next.memoryEnabled !== false) {
-          window.smartReader?.saveMemory({ filePath, memory: next }).catch(console.error);
+          window.smartReader?.saveMemory({ filePath, memory: next }).catch((err) => logFailure('Reading memory save', err));
         } else if (filePath && patchOrNext.memoryEnabled === false) {
-          window.smartReader?.saveMemory({ filePath, memory: next }).catch(console.error);
+          window.smartReader?.saveMemory({ filePath, memory: next }).catch((err) => logFailure('Reading memory save', err));
         }
         return next;
       });
@@ -206,10 +249,28 @@ export default function App() {
 
   const handleOpenFileDialog = useCallback(async () => {
     const res = await window.smartReader?.openPdfDialog();
-    if (res?.filePath) {
-      loadDocumentByPath(res.filePath, res.fileName);
+    if (res?.files?.length > 0) {
+      addDocsToLibrary(res.files);
+      loadDocumentByPath(res.files[0].filePath, res.files[0].fileName);
+      if (res.files.length > 1) {
+        setShowLeftSidebar(true);
+        setLeftTab('files');
+      }
     }
-  }, [loadDocumentByPath]);
+  }, [addDocsToLibrary, loadDocumentByPath]);
+
+  const handleOpenFolderDialog = useCallback(async () => {
+    const res = await window.smartReader?.openFolderDialog();
+    if (res?.files?.length > 0) {
+      addDocsToLibrary(res.files);
+      loadDocumentByPath(res.files[0].filePath, res.files[0].fileName);
+      setShowLeftSidebar(true);
+      setLeftTab('files');
+      showToast(`Loaded ${res.files.length} PDFs from folder`);
+    } else if (res) {
+      showToast('No PDF files found in selected folder');
+    }
+  }, [addDocsToLibrary, loadDocumentByPath, showToast]);
 
   const handleDropPdfFile = useCallback(
     (file) => {
@@ -295,12 +356,16 @@ export default function App() {
     rects,
     color = 'yellow',
     modeOverride,
-    depthOverride
+    depthOverride,
+    socraticAction = 'guide',
+    socraticHintLevelOverride
   }) => {
     if (!showChat) setShowChat(true);
 
     const activeMode = modeOverride || explanationMode;
     const activeDepth = depthOverride || explanationDepth;
+    const activeHintLevel =
+      socraticHintLevelOverride !== undefined ? socraticHintLevelOverride : socraticState.hintLevel;
     const modeLabel =
       modesData.modes.find((m) => m.id === activeMode)?.label || 'Default / Auto';
 
@@ -308,10 +373,11 @@ export default function App() {
     const userMsg = {
       id: userMsgId,
       role: 'user',
+      createdAt: new Date().toISOString(),
       text: prompt,
       modeLabel,
       quoteText: quoteText || null,
-      imageBase64: imageBase64 || null,
+      imageBase64: config?.privacy?.autoDeleteScreenshots === false ? (imageBase64 || null) : null,
       page: page || null
     };
 
@@ -322,7 +388,7 @@ export default function App() {
         rects,
         color,
         text: quoteText || '',
-        imageBase64: imageBase64 || null,
+        imageBase64: config?.privacy?.autoDeleteScreenshots === false ? (imageBase64 || null) : null,
         note: `Asked AI: ${prompt}`,
         messageId: userMsgId,
         createdAt: new Date().toISOString()
@@ -331,6 +397,10 @@ export default function App() {
     }
 
     const historySnapshot = [...messages];
+    const socraticHasResponse = activeMode === 'socratic' && historySnapshot.length > 0 &&
+      historySnapshot[historySnapshot.length - 1].role === 'assistant' &&
+      historySnapshot[historySnapshot.length - 1].modeLabel === 'Socratic Research Mode' &&
+      ['guide', 'hint', undefined].includes(historySnapshot[historySnapshot.length - 1].socraticAction);
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
 
@@ -340,22 +410,48 @@ export default function App() {
         prompt,
         mode: activeMode,
         depth: activeDepth,
+        socraticDifficulty: socraticState.difficulty,
+        socraticHintLevel: activeHintLevel,
+        socraticAction,
+        socraticHasResponse,
         quoteText,
         imageBase64,
         page,
         pageContext,
         paperTitle: analysis?.metadata?.title || fileName,
-        history: historySnapshot.slice(-10)
+        history: historySnapshot.slice(socraticAction === 'assess' ? -40 : -10).map((message) => {
+          if (config?.privacy?.autoDeleteScreenshots === false || !message.imageBase64) return message;
+          const { imageBase64, ...withoutImage } = message;
+          return withoutImage;
+        })
       });
 
+      let answerText = res.answer;
+      const performanceMatch = activeMode === 'socratic' && socraticAction === 'guide'
+        ? answerText.match(/\[\[SR_PERFORMANCE:(correct|partial|incorrect)\]\]/i)
+        : null;
+      if (performanceMatch) {
+        answerText = answerText.replace(performanceMatch[0], '').trim();
+        const performance = performanceMatch[1].toLowerCase();
+        const streak = performance === 'correct' ? (socraticState.correctStreak || 0) + 1 : 0;
+        const levels = ['foundational', 'standard', 'advanced'];
+        let index = Math.max(0, levels.indexOf(socraticState.difficulty || 'standard'));
+        if (performance === 'incorrect') index = Math.max(0, index - 1);
+        else if (streak >= 2) index = Math.min(levels.length - 1, index + 1);
+        const next = { ...socraticState, difficulty: levels[index], correctStreak: streak >= 2 ? 0 : streak, responses: (socraticState.responses || 0) + 1, lastPerformance: performance };
+        setSocraticState(next);
+        if (filePath && memory?.memoryEnabled !== false) persistMemory({ socraticSession: next });
+      }
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
+          createdAt: new Date().toISOString(),
           providerName: activeProviderMeta.name,
           modeLabel,
-          text: res.answer,
+          socraticAction: activeMode === 'socratic' ? socraticAction : undefined,
+          text: answerText,
           page: page || null,
           sources: res.sources || []
         }
@@ -366,6 +462,7 @@ export default function App() {
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
+          createdAt: new Date().toISOString(),
           providerName: activeProviderMeta.name,
           isError: true,
           text: err?.message || 'Failed to get response from AI provider.'
@@ -420,10 +517,47 @@ export default function App() {
   };
 
   const handleFollowUp = (prompt) => {
+    if (explanationMode === 'socratic') {
+      setSocraticState((prev) => {
+        const next = { ...prev, hintLevel: 0 };
+        if (filePath && memory?.memoryEnabled !== false) persistMemory({ socraticSession: next });
+        return next;
+      });
+    }
     sendToAI({
       prompt,
       page: currentPage
     });
+  };
+
+  const handleSocraticAction = (action) => {
+    if (action === 'hint') {
+      const nextLevel = (socraticState.hintLevel || 0) + 1;
+      const next = { ...socraticState, hintLevel: nextLevel };
+      setSocraticState(next);
+      if (filePath && memory?.memoryEnabled !== false) persistMemory({ socraticSession: next });
+      sendToAI({
+        prompt: `Please give me hint level ${nextLevel} without revealing the full solution.`,
+        page: currentPage,
+        modeOverride: 'socratic',
+        socraticAction: 'hint',
+        socraticHintLevelOverride: nextLevel
+      });
+    } else if (action === 'reveal') {
+      sendToAI({
+        prompt: 'Please reveal the full explanation now.',
+        page: currentPage,
+        modeOverride: 'socratic',
+        socraticAction: 'reveal'
+      });
+    } else if (action === 'assess') {
+      sendToAI({
+        prompt: 'Please provide a final assessment of my understanding from this Socratic session.',
+        page: currentPage,
+        modeOverride: 'socratic',
+        socraticAction: 'assess'
+      });
+    }
   };
 
   const handleJumpToPage = (pageNum) => {
@@ -455,7 +589,7 @@ export default function App() {
         handleJumpToPage(res.results[0].page);
       }
     } catch (err) {
-      console.error('Search failed:', err);
+      logFailure('PDF search', err);
     } finally {
       setIsSearching(false);
     }
@@ -480,7 +614,7 @@ export default function App() {
         ]);
       }
     } catch (err) {
-      console.error('OCR failed:', err);
+      logFailure('OCR', err);
     } finally {
       setOcrLoading(false);
     }
@@ -489,7 +623,33 @@ export default function App() {
   const handleSaveSettings = async (newCfg) => {
     const saved = await window.smartReader.saveConfig(newCfg);
     setConfig(saved);
+    if (saved.privacy?.autoDeleteScreenshots !== false) {
+      setMessages(prev => prev.map(({ imageBase64, ...message }) => message));
+      setAnnotations(prev => prev.map(({ imageBase64, ...annotation }) => annotation));
+      setActiveSelection(prev => prev?.imageBase64 ? null : prev);
+    }
     setShowSettings(false);
+  };
+
+  const handleDeleteConversations = async () => {
+    await window.smartReader.deleteSavedConversations();
+    setMessages([]);
+    if (filePath) window.smartReader.saveMemory({ filePath, memory: { ...(memory || {}), conversations: [], socraticSession: null } }).catch((err) => logFailure('Conversation deletion', err));
+    showToast('Saved conversations deleted');
+  };
+
+  const handleDeleteDocumentData = async (doc) => {
+    const confirmed = window.confirm(`Delete Smart Reader's extracted data, local index, annotations, linked notes, and study items for “${doc.title || doc.fileName}”? The original PDF will remain.`);
+    if (!confirmed) return false;
+    try {
+      await window.smartReader.deleteDocumentData(doc.filePath);
+      setOpenDocs(prev => prev.filter(item => item.filePath !== doc.filePath));
+      if (doc.filePath === filePath) {
+        setFilePath(null); setPdfBytes(null); setFileName(''); setAnalysis(null); setAnnotations([]); setMessages([]); setMemory(null); setNumPages(0);
+      }
+      showToast('Local document data deleted');
+      return true;
+    } catch (err) { logFailure('Document data deletion', err); showToast('Could not delete document data'); return false; }
   };
 
   const hasDoc = Boolean(filePath || pdfBytes);
@@ -513,9 +673,14 @@ export default function App() {
             <span>Smart Reader</span>
           </div>
 
-          <button className="btn" onClick={handleOpenFileDialog} title="Open PDF (Ctrl+O)">
+          <button className="btn" onClick={handleOpenFileDialog} title="Open PDF(s) (Ctrl+O)">
             <FolderOpen size={14} />
-            <span>Open PDF</span>
+            <span>Open PDF(s)</span>
+          </button>
+
+          <button className="btn" onClick={handleOpenFolderDialog} title="Open whole folder of PDFs">
+            <FolderTree size={14} />
+            <span>Folder</span>
           </button>
 
           {fileName && (
@@ -608,6 +773,32 @@ export default function App() {
         <div className="toolbar-group">
           <button
             className="btn"
+            onClick={() => setShowNotebook(true)}
+            title="Open Research Notebook"
+          >
+            <NotebookPen size={14} />
+            <span>Notebook</span>
+          </button>
+          <button
+            className="btn"
+            onClick={() => setShowZotero(true)}
+            title="Zotero Library Integration"
+          >
+            <Library size={14} />
+            <span>Zotero</span>
+          </button>
+          <button
+            className="btn"
+            onClick={() => setShowKB(true)}
+            title="Personal Research Knowledge Base"
+          >
+            <Database size={14} />
+            <span>KB</span>
+          </button>
+          <button className="btn" onClick={() => setShowStudy(true)} title="Flashcards and self-assessment"><GraduationCap size={14}/><span>Study</span></button>
+          <button className="btn" disabled={!filePath} onClick={() => setShowPrerequisites(true)} title="Analyze paper prerequisites"><Layers size={14}/><span>Prerequisites</span></button>
+          <button
+            className="btn"
             onClick={() => setShowSettings(true)}
             title="AI Provider & Model Settings"
           >
@@ -630,6 +821,17 @@ export default function App() {
           <DocumentSidebar
             activeTab={leftTab}
             onTabChange={setLeftTab}
+            openDocs={openDocs}
+            activeFilePath={filePath}
+            onSelectDoc={(doc) => loadDocumentByPath(doc.filePath, doc.fileName)}
+            onRemoveDoc={(fp) => {
+              setOpenDocs((prev) => prev.filter((d) => d.filePath !== fp));
+              if (fp === filePath) {
+                setFilePath(null);
+                setFileName('');
+              }
+            }}
+            onOpenFolderDialog={handleOpenFolderDialog}
             analysis={analysis}
             isAnalyzing={isAnalyzing}
             annotations={annotations}
@@ -647,17 +849,6 @@ export default function App() {
             onRunPageOcr={handleRunPageOcr}
             currentPage={currentPage}
             ocrLoading={ocrLoading}
-            mathData={mathData}
-            isMathLoading={isMathLoading}
-            onAskAboutEquation={(eqText) => {
-              setExplanationMode('mathematical');
-              sendToAI({
-                prompt: 'Explain this equation term by term, state its assumptions, and derive it.',
-                quoteText: eqText,
-                page: currentPage,
-                modeOverride: 'mathematical'
-              });
-            }}
             memory={memory}
             totalPages={numPages}
             onToggleMemory={(enabled) => persistMemory({ memoryEnabled: enabled })}
@@ -722,6 +913,9 @@ export default function App() {
             onSelectHighlight={setActiveSelection}
             onClickAnnotation={handleClickAnnotation}
             onOpenFileDialog={handleOpenFileDialog}
+            onOpenFolderDialog={handleOpenFolderDialog}
+            openDocs={openDocs}
+            onSelectDoc={(doc) => loadDocumentByPath(doc.filePath, doc.fileName)}
             onDropPdfFile={handleDropPdfFile}
             scrollToPageRef={scrollToPageRef}
           />
@@ -741,11 +935,50 @@ export default function App() {
               ragStatus={ragStatus}
               mode={explanationMode}
               depth={explanationDepth}
+              socraticState={socraticState}
               onChangeMode={setExplanationMode}
               onChangeDepth={setExplanationDepth}
+              onSocraticChangeDifficulty={(difficulty) => {
+                const next = { ...socraticState, difficulty };
+                setSocraticState(next);
+                if (filePath && memory?.memoryEnabled !== false) persistMemory({ socraticSession: next });
+              }}
+              onSocraticAction={handleSocraticAction}
               onSendFollowUp={handleFollowUp}
-              onClearChat={() => setMessages([])}
+              onClearChat={() => {
+                setMessages([]);
+                if (filePath) window.smartReader.saveMemory({ filePath, memory: { ...(memory || {}), conversations: [], socraticSession: null } }).catch((err) => logFailure('Conversation deletion', err));
+              }}
               onJumpToPage={handleJumpToPage}
+              onSaveMessageToNotebook={async (msg) => {
+                const idx = messages.findIndex((m) => m.id === msg.id);
+                const prevUser = idx > 0 ? messages[idx - 1] : null;
+                const res = await window.smartReader.upsertNote({
+                  note: {
+                    title: prevUser?.text?.slice(0, 70) || `${fileName || 'Paper'} Explanation`,
+                    excerpt: prevUser?.quoteText || '',
+                    explanation: msg.text,
+                    sourceDoc: analysis?.metadata?.title || fileName,
+                    sourcePath: filePath || '',
+                    page: msg.page || currentPage,
+                    tags: [msg.modeLabel && msg.modeLabel !== 'Default / Auto' ? msg.modeLabel : 'ai-note']
+                  }
+                });
+                showToast(res?.deduplicated ? 'Already saved in Notebook' : 'Saved to Research Notebook');
+              }}
+              onExportMessageToObsidian={(msg) => {
+                const idx = messages.findIndex((m) => m.id === msg.id);
+                const prevUser = idx > 0 ? messages[idx - 1] : null;
+                setObsidianPayload({
+                  title: prevUser?.text?.slice(0, 70) || `${fileName || 'Paper'} Note`,
+                  sourceDoc: analysis?.metadata?.title || fileName,
+                  sourcePath: filePath || '',
+                  page: msg.page || currentPage,
+                  excerpt: prevUser?.quoteText || '',
+                  content: msg.text,
+                  tags: ['smart-reader']
+                });
+              }}
               width={chatWidth}
               registerMessageRef={registerMessageRef}
             />
@@ -768,10 +1001,66 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           config={config}
+          openDocs={openDocs}
+          onDeleteConversations={handleDeleteConversations}
+          onDeleteDocumentData={handleDeleteDocumentData}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}
         />
       )}
+
+      {showNotebook && (
+        <NotebookModal
+          currentDocTitle={analysis?.metadata?.title || fileName}
+          currentDocPath={filePath}
+          currentPage={currentPage}
+          onSendToObsidian={(payload) => {
+            setShowNotebook(false);
+            setObsidianPayload(payload);
+          }}
+          onClose={() => setShowNotebook(false)}
+        />
+      )}
+
+      {obsidianPayload && (
+        <ObsidianModal
+          config={config}
+          initialPayload={obsidianPayload}
+          onSaveVaultConfig={(obsCfg) => handleSaveSettings({ obsidian: obsCfg })}
+          onClose={() => setObsidianPayload(null)}
+        />
+      )}
+
+      {showZotero && (
+        <ZoteroModal
+          config={config}
+          openedPaths={new Set(openDocs.map((d) => d.filePath))}
+          onSaveZoteroConfig={(zCfg) => handleSaveSettings({ zotero: zCfg })}
+          onImportPdf={(item) => {
+            if (item.pdfPath) {
+              loadDocumentByPath(item.pdfPath, item.title);
+              setShowZotero(false);
+              showToast(`Imported from Zotero: ${item.title}`);
+            }
+          }}
+          onClose={() => setShowZotero(false)}
+        />
+      )}
+
+      {showKB && (
+        <KnowledgeBaseModal
+          onOpenPaperPage={async (targetPath, page) => {
+            await loadDocumentByPath(targetPath);
+            setTimeout(() => handleJumpToPage(page), 350);
+          }}
+          onClose={() => setShowKB(false)}
+        />
+      )}
+
+      {showStudy && <StudyModal filePath={filePath} paperTitle={analysis?.metadata?.title || fileName} page={currentPage} onToast={showToast} onClose={() => setShowStudy(false)} />}
+      {showPrerequisites && <PrerequisitesModal filePath={filePath} onToast={showToast} onClose={() => setShowPrerequisites(false)} onOpenPaperPage={async (targetPath, page) => { if (targetPath !== filePath) await loadDocumentByPath(targetPath); setTimeout(() => handleJumpToPage(page), 350); }} />}
+
+      {toastMsg && <div className="toast-banner">{toastMsg}</div>}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import { FileUp } from 'lucide-react';
+import { FileUp, FolderOpen, ArrowRight, Clock3, Search, Highlighter, Sparkles } from 'lucide-react';
+
+const logFailure = (area, error) => console.warn(`[Smart Reader] ${area} failed (${error?.name || 'Error'})`);
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -20,7 +22,7 @@ class ElectronRangeTransport extends pdfjsLib.PDFDataRangeTransport {
         this.onDataRange(begin, chunk);
       })
       .catch((err) => {
-        console.error('Range read failed:', err);
+        logFailure('PDF range read', err);
       });
   }
 }
@@ -105,7 +107,7 @@ function PdfPage({
         await renderTask.promise;
       } catch (err) {
         if (err?.name !== 'RenderingCancelledException') {
-          console.error('Page render error:', err);
+          logFailure('PDF page render', err);
         }
         return;
       }
@@ -350,6 +352,9 @@ export default function PdfViewer({
   onSelectHighlight,
   onClickAnnotation,
   onOpenFileDialog,
+  onOpenFolderDialog,
+  openDocs = [],
+  onSelectDoc,
   onDropPdfFile,
   scrollToPageRef
 }) {
@@ -403,7 +408,7 @@ export default function PdfViewer({
     }
 
     load().catch((err) => {
-      console.error('Failed to load PDF:', err);
+      logFailure('PDF load', err);
     });
 
     return () => {
@@ -456,25 +461,47 @@ export default function PdfViewer({
     return (
       <div
         className="pdf-pane"
+        data-screen="research-dashboard"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
       >
-        <div className="empty-state">
-          <div className="empty-card">
-            <FileUp size={36} color="#6ea8fe" />
-            <h2>Open a Research Paper</h2>
-            <p>
-              Import any academic PDF to extract structure, search, annotate, and ask AI
-              directly about highlighted text or snipped equations/figures.
-            </p>
-            <button className="btn btn-primary" onClick={onOpenFileDialog}>
-              Open PDF File
-            </button>
-            <div className="shortcut-hints">
-              <span><span className="kbd">Drag & Drop</span> a PDF</span>
-              <span><span className="kbd">Select Text</span> to ask or annotate</span>
-              <span><span className="kbd">Shift + Drag</span> to snip equations/figures</span>
+        <div className="research-dashboard">
+          <div className="dashboard-intro">
+            <div className="dashboard-eyebrow"><span /> RESEARCH WORKSPACE</div>
+            <h1>Pick up where your research takes you.</h1>
+            <p>Open a paper to read, search, annotate, and ask grounded questions from one workspace.</p>
+            <div className="dashboard-actions">
+              <button className="btn btn-primary dashboard-primary" onClick={onOpenFileDialog}>
+                <FileUp size={16} /> Open a paper <span className="kbd">Ctrl O</span>
+              </button>
+              <button className="btn dashboard-secondary" onClick={onOpenFolderDialog}>
+                <FolderOpen size={15} /> Open a folder
+              </button>
             </div>
+          </div>
+
+          <div className="dashboard-content-grid">
+            <section className="dashboard-panel recent-panel">
+              <div className="dashboard-panel-heading">
+                <div><Clock3 size={15} /><h2>Recently opened</h2></div>
+                <span>{openDocs.length ? `${openDocs.length} in this session` : 'This session'}</span>
+              </div>
+              {openDocs.length ? <div className="dashboard-recent-list">
+                {[...openDocs].reverse().slice(0, 5).map((doc) => <button className="dashboard-recent-item" key={doc.filePath} onClick={() => onSelectDoc?.(doc)} title={doc.filePath}>
+                  <span className="recent-file-icon"><FileUp size={15} /></span>
+                  <span className="recent-file-copy"><b>{doc.title || doc.fileName}</b><small>{doc.fileName}</small></span>
+                  <ArrowRight size={15} />
+                </button>)}
+              </div> : <div className="dashboard-empty-recent">Papers you open during this session will appear here.</div>}
+              <div className="dashboard-drop-hint"><span className="drop-icon"><FolderOpen size={15}/></span><span><b>Have a PDF ready?</b><small>Drop it anywhere in this window to open it.</small></span></div>
+            </section>
+
+            <section className="dashboard-panel workflow-panel">
+              <div className="dashboard-panel-heading"><div><Sparkles size={15} /><h2>Reading workflow</h2></div></div>
+              <div className="workflow-step"><span className="workflow-icon"><Search size={15}/></span><div><b>Find the passage</b><small>Search the paper or browse its sections.</small></div><span className="workflow-number">01</span></div>
+              <div className="workflow-step"><span className="workflow-icon"><Highlighter size={15}/></span><div><b>Mark what matters</b><small>Select text to save a note or ask about it.</small></div><span className="workflow-number">02</span></div>
+              <div className="workflow-step"><span className="workflow-icon"><Sparkles size={15}/></span><div><b>Build understanding</b><small>Compare sources, study concepts, and revisit questions.</small></div><span className="workflow-number">03</span></div>
+            </section>
           </div>
         </div>
       </div>

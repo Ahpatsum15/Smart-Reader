@@ -9,7 +9,7 @@ const HIGHLIGHT_COLORS = [
   { id: 'pink', hex: 'rgba(244, 114, 182, 0.32)', border: '#f472b6' }
 ];
 
-const QUICK_MODE_IDS = ['simple', 'mathematical', 'derivation', 'proof_analysis', 'critical_analysis', 'example', 'summarize', 'translate'];
+const QUICK_MODE_IDS = ['simple', 'mathematical', 'derivation', 'proof_analysis', 'socratic', 'critical_analysis', 'example', 'summarize', 'translate'];
 
 export default function FloatingAskBox({
   selection,

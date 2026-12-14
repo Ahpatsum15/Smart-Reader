@@ -93,6 +93,13 @@
       "shortLabel": "Translate",
       "defaultPrompt": "Translate this into clear, natural English (or the requested target language) while preserving technical/mathematical meaning.",
       "instruction": "MODE: Scientific Translation.\nTranslate the selected text or passage into the target language requested by the user (default to clear English if none specified). Preserve all mathematical notation, LaTeX expressions, and domain terminology accurately, and add brief terminology notes if a technical term has nuances."
+    },
+    {
+      "id": "socratic",
+      "label": "Socratic Research Mode",
+      "shortLabel": "Socratic",
+      "defaultPrompt": "Guide me through understanding this using Socratic questions.",
+      "instruction": "MODE: Socratic Research Tutor.\nCore rules:\n1. Do NOT give away the full answer or complete proof prematurely.\n2. Ask ONLY ONE focused, thought-provoking question at a time.\n3. When the researcher responds: evaluate their answer, acknowledge what is right, gently identify any misconceptions, and ask the next guiding question.\n4. For mathematical proofs/derivations, guide them sequentially through: (a) identifying assumptions, (b) choosing relevant definitions, (c) selecting applicable theorems, (d) performing intermediate derivations, and (e) establishing the conclusion.\n5. Adapt question difficulty based on the researcher's responses."
     }
   ]
 }

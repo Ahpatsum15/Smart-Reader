@@ -20,9 +20,9 @@ A Linux desktop PDF reader built for researchers reading academic papers—combi
   - Indexes the paper into structure-aware overlapping chunks preserving page numbers and section titles.
   - Hybrid retrieval (BM25 + subword semantic cosine similarity + Reciprocal Rank Fusion + re-ranking).
   - Grounded answers with `[Page X, Section: Y]` citations, explicit refusal when the paper lacks information, `[External knowledge]` labeling, and a collapsible **Sources** passage inspector.
-- **10 Specialized Scientific Explanation Modes & Depth Control**:
-  - *Simple explanation*, *Technical explanation*, *Mathematical explanation*, *Step-by-step derivation*, *Proof analysis*, *Critical analysis*, *Example generation*, *Conceptual connections*, *Summarization*, and *Translation*, with *Concise*, *Balanced*, and *Deep / Rigorous* depth levels.
-  - Switch modes mid-conversation without losing chat history.
+- **11 Specialized Scientific Explanation Modes & Depth Control**:
+  - *Simple explanation*, *Technical explanation*, *Mathematical explanation*, *Step-by-step derivation*, *Proof analysis*, *Critical analysis*, *Example generation*, *Conceptual connections*, *Summarization*, *Translation*, and **Socratic Research Mode** (guided one-question-at-a-time reasoning with progressive hints, difficulty adjustment, reveal override, and final understanding assessment).
+  - *Concise*, *Balanced*, and *Deep / Rigorous* depth levels; switch modes mid-conversation without losing chat history.
 - **Mathematical Equation Intelligence**:
   - Extracts numbered equations, definitions/theorems, cross-references (`Eq. (N)`), and builds a clickable Symbol Dictionary.
   - Interactive **Equation Editor & SymPy Verifier** with live KaTeX preview, algebraic equivalence checks, and numerical substitution—explicitly distinguishing symbolic algebraic verification from formal proof verification.
@@ -43,6 +43,7 @@ A Linux desktop PDF reader built for researchers reading academic papers—combi
    ./smart-reader.sh /path/to/paper.pdf
    ```
 3. Click the provider button (gear icon) in the top-right toolbar to configure your AI provider, model, and API key (or export `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`).
+4. Review **Privacy & Security** in provider settings before using cloud AI. External requests are disabled until explicitly enabled. See [SECURITY.md](SECURITY.md) for data flow, retention, and known limitations.
 
 ## Keyboard Shortcuts
 

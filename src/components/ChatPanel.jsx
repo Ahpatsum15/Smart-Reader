@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Trash2, Sparkles, BookMarked, ChevronDown, ChevronRight } from 'lucide-react';
+import { Send, Trash2, Sparkles, BookMarked, ChevronDown, ChevronRight, BookmarkPlus, ExternalLink } from 'lucide-react';
 import { renderMarkdownWithMath } from '../utils/markdown.js';
 import modesData from '../../shared/explanationModes.json';
 
@@ -52,11 +52,16 @@ export default function ChatPanel({
   ragStatus,
   mode,
   depth,
+  socraticState,
   onChangeMode,
   onChangeDepth,
+  onSocraticChangeDifficulty,
+  onSocraticAction,
   onSendFollowUp,
   onClearChat,
   onJumpToPage,
+  onSaveMessageToNotebook,
+  onExportMessageToObsidian,
   width,
   registerMessageRef
 }) {
@@ -160,6 +165,28 @@ export default function ChatPanel({
                       __html: renderMarkdownWithMath(msg.text)
                     }}
                   />
+                  {!msg.isError && (
+                    <div className="msg-actions-row">
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => onSaveMessageToNotebook(msg)}
+                        title="Save explanation to Research Notebook"
+                      >
+                        <BookmarkPlus size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                        Save Note
+                      </button>
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => onExportMessageToObsidian(msg)}
+                        title="Export explanation to Obsidian Vault"
+                      >
+                        <ExternalLink size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                        Obsidian
+                      </button>
+                    </div>
+                  )}
                   <SourcesDrawer sources={msg.sources} onJumpToPage={onJumpToPage} />
                 </>
               ) : (
@@ -183,6 +210,57 @@ export default function ChatPanel({
         )}
         <div ref={endRef} />
       </div>
+
+      {mode === 'socratic' && (
+        <div className="socratic-bar">
+          <select
+            className="compact-select"
+            style={{ maxWidth: 115 }}
+            value={socraticState?.difficulty || 'standard'}
+            onChange={(e) => onSocraticChangeDifficulty(e.target.value)}
+            title="Socratic question difficulty"
+          >
+            <option value="foundational">Foundational</option>
+            <option value="standard">Standard</option>
+            <option value="advanced">Advanced</option>
+          </select>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={isLoading}
+            onClick={() => onSocraticAction('hint')}
+            title="Get a progressive hint without revealing the answer"
+          >
+            Hint ({socraticState?.hintLevel || 0})
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={isLoading}
+            onClick={() => onSocraticAction('reveal')}
+            title="Override Socratic mode and reveal full explanation"
+          >
+            Reveal
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={isLoading}
+            onClick={() => onSocraticAction('assess')}
+            title="Generate final understanding assessment"
+          >
+            Assess
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => onChangeMode('general')}
+            title="Switch back to normal explanation mode"
+          >
+            Exit
+          </button>
+        </div>
+      )}
 
       <div className="chat-mode-bar">
         <select

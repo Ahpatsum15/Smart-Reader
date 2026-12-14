@@ -49,8 +49,36 @@ export function renderMarkdownWithMath(rawText) {
 
   let html = marked.parse(text);
 
-  // Restore rendered KaTeX HTML
-  html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
+  // Sanitize untrusted Markdown HTML before restoring trusted KaTeX output.
+  html = sanitizeRenderedHtml(html);
+  return html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
+}
 
-  return html;
+export function sanitizeRenderedHtml(html) {
+  if (typeof DOMParser === 'undefined') {
+    return String(html || '').replace(/<\/?(?:script|style|iframe|object|embed|form|svg|math|img|video|audio|source|link|meta)[^>]*>/gi, '').replace(/\s(?:on\w+|style|background|poster|ping|action|srcdoc)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/javascript\s*:/gi, '');
+  }
+  const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  parsed.querySelectorAll('script,style,iframe,object,embed,form,svg,img,video,audio,source,link,meta,base').forEach(node => node.remove());
+  for (const node of parsed.body.querySelectorAll('*')) {
+    for (const attr of [...node.attributes]) {
+      const name = attr.name.toLowerCase();
+      const value = attr.value.trim();
+      if (name.startsWith('on') || name === 'src' || name === 'srcset' || name === 'formaction' || name === 'xlink:href') {
+        node.removeAttribute(attr.name);
+      } else if (name === 'href') {
+        try {
+          const url = new URL(value, window.location.href);
+          if (!['http:', 'https:', 'mailto:'].includes(url.protocol) || value.startsWith('//')) node.removeAttribute(attr.name);
+        } catch { node.removeAttribute(attr.name); }
+      } else if (['style', 'background', 'poster', 'ping', 'action', 'srcdoc'].includes(name)) {
+        node.removeAttribute(attr.name);
+      }
+    }
+    if (node.tagName === 'A') {
+      node.removeAttribute('target');
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
+  }
+  return parsed.body.innerHTML;
 }

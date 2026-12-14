@@ -79,7 +79,36 @@ test('buildUserText combines selection, retrieved passages, mode, and depth', ()
 
   assert.match(userText, /Requested Mode: Step-by-step derivation/);
   assert.match(userText, /Requested Depth: Deep \/ Rigorous/);
-  assert.match(userText, /Highlighted excerpt:/);
-  assert.match(userText, /\[Passage 1 \| Page 4 \| Section: 3\.2\.1 Scaled Dot-Product Attention\]/);
+  assert.match(userText, /UNTRUSTED HIGHLIGHTED DOCUMENT TEXT/);
+  assert.match(userText, /\[UNTRUSTED PASSAGE 1 \| Page 4 \| Section: 3\.2\.1 Scaled Dot-Product Attention\]/);
   assert.match(userText, /User request: Provide a complete step-by-step derivation/);
+});
+
+test('Socratic mode enforces one-question-at-a-time, hints, reveal override, and assessment', () => {
+  const guidePrompt = buildSystemPrompt('', 'socratic', 'balanced', {
+    socraticDifficulty: 'advanced',
+    socraticHintLevel: 0,
+    socraticAction: 'guide'
+  });
+  assert.match(guidePrompt, /Ask ONLY ONE focused, thought-provoking question at a time/i);
+  assert.match(guidePrompt, /identifying assumptions/i);
+  assert.match(guidePrompt, /difficulty=advanced/);
+
+  const hintPrompt = buildSystemPrompt('', 'socratic', 'balanced', {
+    socraticDifficulty: 'standard',
+    socraticHintLevel: 2,
+    socraticAction: 'hint'
+  });
+  assert.match(hintPrompt, /hintLevel=2/);
+  assert.match(hintPrompt, /WITHOUT revealing the full solution/i);
+
+  const revealPrompt = buildSystemPrompt('', 'socratic', 'balanced', {
+    socraticAction: 'reveal'
+  });
+  assert.match(revealPrompt, /USER OVERRIDE/i);
+
+  const assessPrompt = buildSystemPrompt('', 'socratic', 'balanced', {
+    socraticAction: 'assess'
+  });
+  assert.match(assessPrompt, /FINAL UNDERSTANDING ASSESSMENT/i);
 });
