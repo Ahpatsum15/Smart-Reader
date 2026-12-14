@@ -1,0 +1,28 @@
+{
+  "name": "smart-reader",
+  "version": "1.0.0",
+  "description": "Linux PDF reader for academic papers with instant highlight-to-ask Gemini chat",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "electron": "electron .",
+    "test": "node --test tests/test_explanation_modes.cjs && python3 -m unittest discover -s tests -v"
+  },
+  "dependencies": {
+    "katex": "^0.16.11",
+    "lucide-react": "^0.468.0",
+    "marked": "^15.0.0",
+    "pdfjs-dist": "^4.8.69",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.1",
+    "vite": "^6.0.3",
+    "wait-on": "^8.0.1"
+  }
+}
