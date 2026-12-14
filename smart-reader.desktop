@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Smart Reader
+Comment=Read and annotate research papers
+Exec=/home/ahpatsum/Downloads/Smart\ reader/node_modules/electron/dist/electron --password-store=gnome-libsecret /home/ahpatsum/Downloads/Smart\ reader %F
+Path=/home/ahpatsum/Downloads/Smart reader
+Icon=/home/ahpatsum/Downloads/Smart reader/assets/smart-reader-icon.png
+Terminal=false
+Type=Application
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true

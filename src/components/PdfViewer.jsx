@@ -349,6 +349,7 @@ export default function PdfViewer({
   searchMatches,
   onLoadedDoc,
   onPageChange,
+  currentPage,
   onSelectHighlight,
   onClickAnnotation,
   onOpenFileDialog,
@@ -428,6 +429,12 @@ export default function PdfViewer({
       }
     };
   }, [scrollToPageRef]);
+
+  useEffect(() => {
+    if (!numPages || !currentPage) return;
+    const timer = setTimeout(() => scrollToPageRef.current?.(Math.min(currentPage, numPages)), 80);
+    return () => clearTimeout(timer);
+  }, [numPages, currentPage, scrollToPageRef]);
 
   const handleScroll = () => {
     const container = scrollRef.current;

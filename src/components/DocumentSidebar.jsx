@@ -210,10 +210,16 @@ export default function DocumentSidebar({
 
             {meta.title && (
               <div className="info-block">
-                <div className="info-label">Title</div>
+                <div className="info-label">Title <span className="metadata-confidence">{meta.titleConfidence || 'unverified'} · {meta.titleSource || 'extracted'}</span></div>
                 <div className="info-value strong">{meta.title}</div>
               </div>
             )}
+
+            {meta.verification && <div className="metadata-verification">
+              <b>Crossref DOI match</b>
+              <div>{meta.verification.title}</div>
+              <small>{meta.verification.doi}{meta.verification.year ? ` · ${meta.verification.year}` : ''}</small>
+            </div>}
 
             {meta.authors && (
               <div className="info-block">
@@ -251,6 +257,9 @@ export default function DocumentSidebar({
                   {references.slice(0, 25).map((ref, idx) => (
                     <div key={idx} className="ref-item">
                       {ref}
+                      {analysis?.referenceVerifications?.filter((item) => item.reference === ref).map((item) => (
+                        <div className="verified-reference" key={item.doi}><b>Crossref DOI match:</b> {item.title}</div>
+                      ))}
                     </div>
                   ))}
                 </div>

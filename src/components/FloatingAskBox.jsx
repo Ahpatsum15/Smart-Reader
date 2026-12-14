@@ -23,13 +23,13 @@ export default function FloatingAskBox({
   onClose
 }) {
   const [prompt, setPrompt] = useState('');
-  const [noteMode, setNoteMode] = useState(false);
+  const [noteMode, setNoteMode] = useState(true);
   const [color, setColor] = useState('yellow');
   const inputRef = useRef(null);
 
   useEffect(() => {
     setPrompt('');
-    setNoteMode(false);
+    setNoteMode(true);
     const timer = setTimeout(() => {
       inputRef.current?.focus();
     }, 30);

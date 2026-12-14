@@ -187,12 +187,41 @@ def extract_outline_recursive(reader, outline, level=1, out=None):
 
 
 def extract_first_page_structure(pdf_path):
+    layout_pages = run_pdftotext_bbox(pdf_path, 1, 1)
     text, _ = extract_page_text_ordered(pdf_path, 1, use_ocr=False)
     if not text:
-        return {"title": "", "authors": "", "abstract": ""}
+        return {"title": "", "authors": "", "abstract": "", "titleConfidence": "low"}
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    title = lines[0] if lines else ""
+    title = ""
+    title_confidence = "low"
+    if layout_pages:
+        page = layout_pages[0]
+        page_height = page["height"] or 792
+        candidates = []
+        for block in page["blocks"]:
+            candidate = re.sub(r"\s+", " ", block["text"]).strip(" -–—")
+            lowered = candidate.lower()
+            if not 12 <= len(candidate) <= 240 or block["y0"] > page_height * 0.38:
+                continue
+            if re.search(r"\b(abstract|university|department|institute|proceedings|journal of|arxiv|doi:|received|accepted|copyright|email)\b|@", lowered):
+                continue
+            words = re.findall(r"[\w'-]+", candidate)
+            if len(words) < 3:
+                continue
+            # A title normally occupies a prominent, early, fairly wide block.
+            score = 4.0 - (block["y0"] / page_height) * 5.0
+            score += min((block["x1"] - block["x0"]) / page["width"], 0.8)
+            score += min(len(words), 18) * 0.035
+            if candidate.isupper():
+                score -= 0.5
+            candidates.append((score, candidate))
+        if candidates:
+            title = max(candidates, key=lambda item: item[0])[1]
+            title_confidence = "medium"
+    if not title:
+        # Ignore running headers and section labels when layout information is absent.
+        title = next((line for line in lines if 12 <= len(line) <= 240 and not SECTION_RE.match(line)), "")
     authors = ""
 
     abstract_idx = None
@@ -215,7 +244,7 @@ def extract_first_page_structure(pdf_path):
     if m:
         abstract = re.sub(r"\s+", " ", m.group(1)).strip()
 
-    return {"title": title, "authors": authors, "abstract": abstract}
+    return {"title": title, "authors": authors, "abstract": abstract, "titleConfidence": title_confidence}
 
 
 def detect_sections_heuristic(pdf_path, page_count, max_pages_scan=60):
@@ -241,16 +270,18 @@ def detect_sections_heuristic(pdf_path, page_count, max_pages_scan=60):
     return sections
 
 
-def extract_references(pdf_path, page_count):
-    start_page = max(1, page_count - 7)
+def extract_references(reader):
     collecting = False
     ref_buffer = []
 
-    for page_num in range(start_page, page_count + 1):
-        text, _ = extract_page_text_ordered(pdf_path, page_num, use_ocr=False)
+    for page in reader.pages:
+        try:
+            text = page.extract_text() or ""
+        except Exception:
+            text = ""
         for line in text.splitlines():
             stripped = line.strip()
-            if not collecting and re.match(r"^(?:\d+\.?\s+)?(References|Bibliography)\s*$", stripped, re.IGNORECASE):
+            if not collecting and re.match(r"^(?:\d+(?:\.\d+)*\.?\s+)?(References|Bibliography)\s*:?\s*$", stripped, re.IGNORECASE):
                 collecting = True
                 continue
             if collecting:
@@ -263,16 +294,27 @@ def extract_references(pdf_path, page_count):
     if not ref_buffer:
         return []
 
-    joined = "\n".join(ref_buffer)
-    entries = re.split(r"(?=\[\d+\]\s+)|(?=\n\d+\.\s+[A-Z])", joined)
+    # Preserve wrapped citations by starting a new entry only at recognizable
+    # numbered labels or author/year starts; join continuation lines to the prior one.
+    start_re = re.compile(r"^(?:\[\s*\d+\s*\]|\d{1,3}[.)])\s+|^[A-Z][^\n]{1,100}?\(\d{4}[a-z]?\)[.,]?")
     refs = []
-    for entry in entries:
-        cleaned = re.sub(r"\s+", " ", entry).strip()
-        if len(cleaned) > 20:
-            refs.append(cleaned)
-        if len(refs) >= 80:
-            break
-    return refs
+    for line in ref_buffer:
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
+            continue
+        if start_re.match(line) and refs:
+            refs.append(line)
+        elif refs:
+            refs[-1] += " " + line
+        elif start_re.match(line):
+            refs.append(line)
+        elif re.search(r"\b(?:doi\.org/|doi:\s*)10\.\d{4,9}/", line, re.IGNORECASE):
+            refs.append(line)
+    # Some proceedings use unnumbered entries with no year parentheses.
+    if not refs:
+        joined = "\n".join(ref_buffer)
+        refs = [re.sub(r"\s+", " ", entry).strip() for entry in re.split(r"(?=\[\d+\]\s*)", joined) if len(entry.strip()) > 20]
+    return [ref for ref in refs if len(ref) > 20][:80]
 
 
 def cmd_analyze(pdf_path):
@@ -289,12 +331,31 @@ def cmd_analyze(pdf_path):
         toc = []
 
     first_struct = extract_first_page_structure(pdf_path) if page_count > 0 else {}
-    title = str(meta.get("/Title") or "").strip() or first_struct.get("title") or os.path.basename(pdf_path)
+    embedded_title = str(meta.get("/Title") or "").strip()
+    page_title = first_struct.get("title") or ""
+    normalize_title = lambda value: re.sub(r"[^a-z0-9]", "", str(value).lower())
+    embedded_norm = normalize_title(embedded_title)
+    page_norm = normalize_title(" ".join((p.extract_text() or "") for p in reader.pages[:1]))
+    metadata_title_matches_page = bool(embedded_norm and len(embedded_norm) >= 12 and embedded_norm in page_norm)
+    if metadata_title_matches_page:
+        title, title_source, title_confidence = embedded_title, "PDF metadata confirmed on first page", "high"
+    elif page_title:
+        title, title_source, title_confidence = page_title, "first-page layout", first_struct.get("titleConfidence", "medium")
+    elif embedded_title and len(embedded_title) >= 12 and normalize_title(embedded_title) not in normalize_title(os.path.basename(pdf_path)):
+        title, title_source, title_confidence = embedded_title, "PDF metadata (unconfirmed)", "low"
+    else:
+        title, title_source, title_confidence = os.path.basename(pdf_path), "filename fallback", "low"
     authors = str(meta.get("/Author") or "").strip() or first_struct.get("authors") or ""
     abstract = first_struct.get("abstract") or ""
 
+    first_pages_text = "\n".join((page.extract_text() or "") for page in reader.pages[:3])
+    doi_match = re.search(r"(?:https?://(?:dx\.)?doi\.org/|\bdoi\s*:\s*)?(10\.\d{4,9}/[^\s<>\"{}|\\^`]+)", first_pages_text, re.IGNORECASE)
+    doi = doi_match.group(1).rstrip(".,;:)") if doi_match else ""
+    if not doi:
+        doi = str(meta.get("/doi") or meta.get("/DOI") or "").strip()
+
     sections = toc if toc else detect_sections_heuristic(pdf_path, page_count)
-    references = extract_references(pdf_path, page_count)
+    references = extract_references(reader)
 
     sample_pages = min(5, page_count)
     scanned_pages = []
@@ -313,7 +374,10 @@ def cmd_analyze(pdf_path):
         "ok": True,
         "metadata": {
             "title": title,
+            "titleSource": title_source,
+            "titleConfidence": title_confidence,
             "authors": authors,
+            "doi": doi,
             "subject": str(meta.get("/Subject") or "").strip(),
             "keywords": str(meta.get("/Keywords") or "").strip(),
             "creator": str(meta.get("/Creator") or "").strip(),
@@ -329,6 +393,34 @@ def cmd_analyze(pdf_path):
         "isScanned": is_scanned,
         "scannedSamplePages": scanned_pages,
         "ocrAvailable": has_tesseract_binary(),
+    }
+
+
+def cmd_metadata_context(pdf_path):
+    """Collect bounded source evidence for AI-assisted bibliographic cleanup."""
+    reader = PdfReader(pdf_path)
+    page_count = len(reader.pages)
+    first_pages = []
+    for page_num in range(1, min(page_count, 3) + 1):
+        text, _ = extract_page_text_ordered(pdf_path, page_num, use_ocr=False)
+        first_pages.append({"page": page_num, "text": text[:5000]})
+
+    outline = []
+    try:
+        if reader.outline:
+            outline = extract_outline_recursive(reader, reader.outline)
+    except Exception:
+        outline = []
+    detected_headings = detect_sections_heuristic(pdf_path, page_count, max_pages_scan=60)
+    references = extract_references(reader)
+    return {
+        "ok": True,
+        "pageCount": page_count,
+        "embeddedTitle": str((reader.metadata or {}).get("/Title") or "").strip(),
+        "firstPages": first_pages,
+        "outline": outline[:100],
+        "detectedHeadings": detected_headings[:100],
+        "references": references[:25],
     }
 
 
@@ -419,7 +511,7 @@ def cmd_search(pdf_path, query, max_results=100):
 
 def main():
     if len(sys.argv) < 3:
-        print(json.dumps({"ok": False, "error": "Usage: pdf_processor.py <analyze|page-text|search> <pdf_path> [...]"}))
+        print(json.dumps({"ok": False, "error": "Usage: pdf_processor.py <analyze|metadata-context|page-text|search> <pdf_path> [...]"}))
         sys.exit(1)
 
     cmd = sys.argv[1]
@@ -428,6 +520,8 @@ def main():
     try:
         if cmd == "analyze":
             res = cmd_analyze(pdf_path)
+        elif cmd == "metadata-context":
+            res = cmd_metadata_context(pdf_path)
         elif cmd == "page-text":
             page_num = int(sys.argv[3]) if len(sys.argv) > 3 else 1
             use_ocr = "--ocr" in sys.argv

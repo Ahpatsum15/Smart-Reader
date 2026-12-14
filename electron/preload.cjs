@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('smartReader', {
 
   loadAnnotations: (filePath) => ipcRenderer.invoke('annotations:load', filePath),
   saveAnnotations: (args) => ipcRenderer.invoke('annotations:save', args),
+  loadSession: () => ipcRenderer.invoke('session:load'),
+  saveSession: (session) => ipcRenderer.invoke('session:save', session),
 
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (cfg) => ipcRenderer.invoke('config:save', cfg),

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BookOpen,
   Crop,
   FolderOpen,
   Highlighter,
@@ -8,6 +7,8 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Wrench,
+  X,
   Settings,
   ZoomIn,
   ZoomOut,
@@ -32,11 +33,17 @@ import StudyModal from './components/StudyModal.jsx';
 import PrerequisitesModal from './components/PrerequisitesModal.jsx';
 import { getProviderMeta } from './utils/providers.js';
 import modesData from '../shared/explanationModes.json';
+import appLogo from '../assets/smart-reader-icon.png';
 
 const logFailure = (area, error) => console.warn(`[Smart Reader] ${area} failed (${error?.name || 'Error'})`);
 
 export default function App() {
   const [openDocs, setOpenDocs] = useState([]);
+  const [showTools, setShowTools] = useState(false);
+  const sessionLoaded = useRef(false);
+  const openDocsRef = useRef(openDocs);
+  const documentRequestRef = useRef(0);
+  openDocsRef.current = openDocs;
   const [filePath, setFilePath] = useState(null);
   const [pdfBytes, setPdfBytes] = useState(null);
   const [fileName, setFileName] = useState('');
@@ -107,24 +114,27 @@ export default function App() {
   }, []);
 
   const loadDocumentByPath = useCallback(async (targetPath, knownName) => {
+    const requestId = ++documentRequestRef.current;
+    const existingDoc = openDocsRef.current.find((doc) => doc.filePath === targetPath);
     addDocsToLibrary([{ filePath: targetPath, fileName: knownName || targetPath.split('/').pop() }]);
     setFilePath(targetPath);
     setPdfBytes(null);
     setFileName(knownName || targetPath.split('/').pop());
-    setCurrentPage(1);
-    setPageInput('1');
+    setCurrentPage(existingDoc?.lastPage || 1);
+    setPageInput(String(existingDoc?.lastPage || 1));
     setActiveSelection(null);
     setMessages([]);
     setSearchResults([]);
     setAnalysis(null);
 
     window.smartReader?.loadAnnotations(targetPath).then((anns) => {
-      setAnnotations(Array.isArray(anns) ? anns : []);
-    }).catch(() => setAnnotations([]));
+      if (requestId === documentRequestRef.current) setAnnotations(Array.isArray(anns) ? anns : []);
+    }).catch(() => { if (requestId === documentRequestRef.current) setAnnotations([]); });
 
     setIsAnalyzing(true);
     window.smartReader?.analyzePdf(targetPath)
       .then((res) => {
+        if (requestId !== documentRequestRef.current) return;
         setAnalysis(res);
         if (res?.metadata?.title) {
           setOpenDocs((prev) =>
@@ -132,11 +142,12 @@ export default function App() {
           );
         }
       })
-      .catch((err) => logFailure('PDF analysis', err))
-      .finally(() => setIsAnalyzing(false));
+      .catch((err) => { if (requestId === documentRequestRef.current) logFailure('PDF analysis', err); })
+      .finally(() => { if (requestId === documentRequestRef.current) setIsAnalyzing(false); });
 
     window.smartReader?.loadMemory(targetPath)
       .then((mem) => {
+        if (requestId !== documentRequestRef.current) return;
         if (mem && mem.memoryEnabled !== false) {
           setMemory(mem);
           setSocraticState(mem.socraticSession || { difficulty: 'standard', hintLevel: 0, correctStreak: 0, responses: 0 });
@@ -166,16 +177,40 @@ export default function App() {
           setShowResumeBanner(false);
         }
       })
-      .catch(() => setShowResumeBanner(false));
+      .catch(() => { if (requestId === documentRequestRef.current) setShowResumeBanner(false); });
 
     setRagStatus({ state: 'indexing', chunkCount: 0 });
     window.smartReader?.indexPaperRag(targetPath)
-      .then((res) => setRagStatus({ state: res.disabled ? 'disabled' : 'ready', chunkCount: res.chunkCount || 0 }))
+      .then((res) => { if (requestId === documentRequestRef.current) setRagStatus({ state: res.disabled ? 'disabled' : 'ready', chunkCount: res.chunkCount || 0 }); })
       .catch((err) => {
+        if (requestId !== documentRequestRef.current) return;
         logFailure('Paper indexing', err);
         setRagStatus({ state: 'error', chunkCount: 0 });
       });
-  }, []);
+  }, [addDocsToLibrary]);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.smartReader?.loadSession().then((session) => {
+      if (cancelled) return;
+      const docs = Array.isArray(session?.documents) ? session.documents : [];
+      setOpenDocs(docs);
+      sessionLoaded.current = true;
+      if (session?.activeFilePath && docs.some((doc) => doc.filePath === session.activeFilePath)) {
+        const doc = docs.find((item) => item.filePath === session.activeFilePath);
+        loadDocumentByPath(doc.filePath, doc.fileName);
+      }
+    }).catch(() => { sessionLoaded.current = true; });
+    return () => { cancelled = true; };
+  }, [loadDocumentByPath]);
+
+  useEffect(() => {
+    if (!sessionLoaded.current) return;
+    const timer = setTimeout(() => {
+      window.smartReader?.saveSession({ documents: openDocs, activeFilePath: filePath }).catch((err) => logFailure('Session save', err));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [openDocs, filePath]);
 
   useEffect(() => {
     const unsub = window.smartReader?.onOpenPdfPath(async (p) => {
@@ -298,7 +333,22 @@ export default function App() {
 
   useEffect(() => {
     setPageInput(String(currentPage));
-  }, [currentPage]);
+    if (filePath) setOpenDocs((prev) => prev.map((doc) => doc.filePath === filePath ? { ...doc, lastPage: currentPage } : doc));
+  }, [currentPage, filePath]);
+
+  const closeDocumentTab = (targetPath) => {
+    const index = openDocs.findIndex((doc) => doc.filePath === targetPath);
+    const remaining = openDocs.filter((doc) => doc.filePath !== targetPath);
+    setOpenDocs(remaining);
+    if (targetPath !== filePath) return;
+    const next = remaining[Math.min(index, remaining.length - 1)];
+    if (next) loadDocumentByPath(next.filePath, next.fileName);
+    else {
+      documentRequestRef.current += 1;
+      setFilePath(null); setPdfBytes(null); setFileName(''); setNumPages(0); setAnalysis(null);
+      setAnnotations([]); setMessages([]); setMemory(null); setCurrentPage(1);
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -668,7 +718,7 @@ export default function App() {
 
           <div className="brand">
             <div className="brand-badge">
-              <BookOpen size={14} />
+              <img src={appLogo} alt="" />
             </div>
             <span>Smart Reader</span>
           </div>
@@ -771,40 +821,19 @@ export default function App() {
         </div>
 
         <div className="toolbar-group">
-          <button
-            className="btn"
-            onClick={() => setShowNotebook(true)}
-            title="Open Research Notebook"
-          >
-            <NotebookPen size={14} />
-            <span>Notebook</span>
-          </button>
-          <button
-            className="btn"
-            onClick={() => setShowZotero(true)}
-            title="Zotero Library Integration"
-          >
-            <Library size={14} />
-            <span>Zotero</span>
-          </button>
-          <button
-            className="btn"
-            onClick={() => setShowKB(true)}
-            title="Personal Research Knowledge Base"
-          >
-            <Database size={14} />
-            <span>KB</span>
-          </button>
-          <button className="btn" onClick={() => setShowStudy(true)} title="Flashcards and self-assessment"><GraduationCap size={14}/><span>Study</span></button>
-          <button className="btn" disabled={!filePath} onClick={() => setShowPrerequisites(true)} title="Analyze paper prerequisites"><Layers size={14}/><span>Prerequisites</span></button>
-          <button
-            className="btn"
-            onClick={() => setShowSettings(true)}
-            title="AI Provider & Model Settings"
-          >
-            <Settings size={14} />
-            <span>{activeProviderMeta.name.split(' ')[0]}</span>
-          </button>
+          <div className="tools-menu-wrap">
+            <button className={`btn ${showTools ? 'btn-active' : ''}`} onClick={() => setShowTools((v) => !v)} aria-expanded={showTools}>
+              <Wrench size={14} /><span>Tools</span>
+            </button>
+            {showTools && <div className="tools-menu" role="menu" aria-label="Research tools">
+              <button role="menuitem" onClick={() => { setShowNotebook(true); setShowTools(false); }}><NotebookPen size={15}/>Research Notebook</button>
+              <button role="menuitem" onClick={() => { setShowZotero(true); setShowTools(false); }}><Library size={15}/>Zotero Library</button>
+              <button role="menuitem" onClick={() => { setShowKB(true); setShowTools(false); }}><Database size={15}/>Knowledge Base</button>
+              <button role="menuitem" onClick={() => { setShowStudy(true); setShowTools(false); }}><GraduationCap size={15}/>Study Cards</button>
+              <button role="menuitem" disabled={!filePath} onClick={() => { setShowPrerequisites(true); setShowTools(false); }}><Layers size={15}/>Prerequisites</button>
+              <button role="menuitem" onClick={() => { setShowSettings(true); setShowTools(false); }}><Settings size={15}/>{activeProviderMeta.name} Settings</button>
+            </div>}
+          </div>
           <button
             className={`btn ${showChat ? 'btn-active' : ''}`}
             onClick={() => setShowChat((v) => !v)}
@@ -816,6 +845,17 @@ export default function App() {
         </div>
       </header>
 
+      {openDocs.length > 0 && <nav className="paper-tabs" aria-label="Open papers">
+        {openDocs.map((doc) => <div key={doc.filePath} className={`paper-tab ${filePath === doc.filePath ? 'active' : ''}`}>
+          <button className="paper-tab-open" onClick={() => filePath !== doc.filePath && loadDocumentByPath(doc.filePath, doc.fileName)} title={doc.filePath}>
+            <span className="paper-tab-title">{doc.title || doc.fileName}</span>
+            {Number.isFinite(doc.lastPage) && doc.lastPage > 1 && <small>p. {doc.lastPage}</small>}
+          </button>
+          <button className="paper-tab-close" onClick={() => closeDocumentTab(doc.filePath)} title={`Close ${doc.fileName}`} aria-label={`Close ${doc.fileName}`}><X size={13}/></button>
+        </div>)}
+        <button className="paper-tab-new" onClick={handleOpenFileDialog} title="Open another paper"><span>+</span></button>
+      </nav>}
+
       <main className="workspace" onMouseDown={() => setActiveSelection(null)}>
         {showLeftSidebar && (
           <DocumentSidebar
@@ -824,13 +864,7 @@ export default function App() {
             openDocs={openDocs}
             activeFilePath={filePath}
             onSelectDoc={(doc) => loadDocumentByPath(doc.filePath, doc.fileName)}
-            onRemoveDoc={(fp) => {
-              setOpenDocs((prev) => prev.filter((d) => d.filePath !== fp));
-              if (fp === filePath) {
-                setFilePath(null);
-                setFileName('');
-              }
-            }}
+            onRemoveDoc={closeDocumentTab}
             onOpenFolderDialog={handleOpenFolderDialog}
             analysis={analysis}
             isAnalyzing={isAnalyzing}
@@ -910,6 +944,7 @@ export default function App() {
             searchMatches={searchResults}
             onLoadedDoc={setNumPages}
             onPageChange={setCurrentPage}
+            currentPage={currentPage}
             onSelectHighlight={setActiveSelection}
             onClickAnnotation={handleClickAnnotation}
             onOpenFileDialog={handleOpenFileDialog}

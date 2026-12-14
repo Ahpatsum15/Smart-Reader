@@ -27,6 +27,12 @@ const PREREQUISITES_SCRIPT = path.join(__dirname, '../python/prerequisites.py');
 const credentialVault = createCredentialVault(safeStorage);
 function logFailure(area, error) { console.error(`[Smart Reader] ${area} failed (${safeErrorName(error)})`); }
 
+// This KDE session exposes GNOME Keyring through Secret Service, while its
+// KWallet has no default wallet. Select the active Secret Service backend.
+if (process.platform === 'linux' && /kde/i.test(process.env.XDG_CURRENT_DESKTOP || process.env.XDG_SESSION_DESKTOP || '')) {
+  app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
+}
+
 function getPythonBin() {
   const venvPy = path.join(__dirname, '../.venv/bin/python3');
   if (fs.existsSync(venvPy)) return venvPy;
@@ -215,7 +221,10 @@ function saveConfig(newConfig) {
     privacy: { ...current.privacy, ...(newConfig.privacy || {}), providerPermissions: { ...current.privacy.providerPermissions, ...(newConfig.privacy?.providerPermissions || {}) } }
   };
   const suppliedSecret = Object.values(newConfig.providers || {}).some(p => p.apiKey) || Boolean(newConfig.zotero?.apiKey);
-  if (suppliedSecret && !canEncryptSecrets()) throw new Error('Secure credential storage is unavailable. Keys were not saved; use environment variables or configure a system keyring.');
+  if (suppliedSecret && !canEncryptSecrets()) {
+    const backend = safeStorage.getSelectedStorageBackend?.() || 'unknown';
+    throw new Error(`Secure credential storage is unavailable (backend: ${backend}). Keys were not saved; unlock or configure your system keyring.`);
+  }
   writeConfigFile(merged);
   return publicConfig(merged);
 }
@@ -251,6 +260,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 660,
     title: 'Smart Reader',
+    icon: path.join(__dirname, '../assets/smart-reader-icon.png'),
     backgroundColor: '#111318',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -396,7 +406,41 @@ ipcMain.handle('pdf:closeHandle', async (_event, handleId) => {
 // Scientific PDF Python backend
 ipcMain.handle('pdf:analyze', async (_event, filePath) => {
   filePath = validatePdfFile(filePath);
-  return runPythonPdf(['analyze', filePath]);
+  const analysis = await runPythonPdf(['analyze', filePath]);
+  const privacy = loadConfig().privacy || {};
+  const doi = analysis.metadata?.doi;
+  if (privacy.processingMode !== 'local-only' && privacy.allowCloudRequests === true) {
+    const verifyDoi = async (targetDoi) => {
+      try {
+        const response = await fetch(`https://api.crossref.org/works/${encodeURIComponent(targetDoi)}`, {
+          headers: { 'User-Agent': 'SmartReader/1.0' },
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!response.ok) return null;
+        const work = (await response.json())?.message;
+        const verifiedTitle = Array.isArray(work?.title) ? work.title[0] : '';
+        if (!verifiedTitle) return null;
+        return {
+          source: 'Crossref', doi: targetDoi, title: verifiedTitle,
+          authors: (work.author || []).slice(0, 8).map((author) => [author.given, author.family].filter(Boolean).join(' ')).filter(Boolean),
+          year: work.published?.['date-parts']?.[0]?.[0] || null
+        };
+      } catch { return null; }
+    };
+    if (doi) {
+      const verifiedPaper = await verifyDoi(doi);
+      if (verifiedPaper) analysis.metadata.verification = verifiedPaper;
+    }
+    const referenceDoiEntries = (analysis.references || []).map((reference) => {
+      const match = reference.match(/(?:https?:\/\/(?:dx\.)?doi\.org\/|\bdoi\s*:\s*)?(10\.\d{4,9}\/[\w.()/:;-]+)/i);
+      return match ? { reference, doi: match[1].replace(/[.,;:)]+$/, '') } : null;
+    }).filter(Boolean).slice(0, 12);
+    analysis.referenceVerifications = (await Promise.all(referenceDoiEntries.map(async ({ reference, doi: refDoi }) => {
+      const result = await verifyDoi(refDoi);
+      return result ? { reference, ...result } : null;
+    }))).filter(Boolean);
+  }
+  return analysis;
 });
 
 ipcMain.handle('pdf:pageText', async (_event, { filePath, page, ocr }) => {
@@ -937,6 +981,23 @@ ipcMain.handle('annotations:save', async (_event, { filePath, annotations }) => 
   filePath = validatePdfFile(filePath);
   const clean = privacyConfig().autoDeleteScreenshots !== false ? (annotations || []).map(({ imageBase64, ...a }) => a) : annotations;
   savePrivateJson(annotationFileFor(filePath), clean || []);
+});
+
+const SESSION_PATH = path.join(CONFIG_DIR, 'reading-session.json');
+ipcMain.handle('session:load', () => {
+  try {
+    const session = JSON.parse(fs.readFileSync(SESSION_PATH, 'utf-8'));
+    return { documents: Array.isArray(session.documents) ? session.documents : [], activeFilePath: session.activeFilePath || null };
+  } catch { return { documents: [], activeFilePath: null }; }
+});
+ipcMain.handle('session:save', (_event, session) => {
+  const documents = (Array.isArray(session?.documents) ? session.documents : [])
+    .filter((doc) => typeof doc?.filePath === 'string' && path.isAbsolute(doc.filePath))
+    .map(({ filePath, fileName, title, lastPage }) => ({ filePath, fileName: String(fileName || path.basename(filePath)), title: String(title || ''), lastPage: Math.max(1, Number.parseInt(lastPage, 10) || 1) }));
+  const activeFilePath = documents.some((doc) => doc.filePath === session?.activeFilePath) ? session.activeFilePath : null;
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(SESSION_PATH, JSON.stringify({ documents, activeFilePath }), { encoding: 'utf-8', mode: 0o600 });
+  return { ok: true };
 });
 
 // Config
